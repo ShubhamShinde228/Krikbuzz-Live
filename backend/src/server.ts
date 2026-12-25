@@ -5,6 +5,8 @@ import { initializeDatabase } from "./db/init";
 import { createPool } from "./db/pool";
 import { WsHub } from "./realtime/wsHub";
 import { bootstrapAdmin } from "./services/authService";
+import { getLeaderboard, reconcileUnscoredOvers } from "./services/predictionService";
+import type { OverCompletedEvent } from "./services/predictionService";
 import { BallSimulator } from "./simulator/ballSimulator";
 
 async function start(): Promise<void> {
@@ -35,6 +37,14 @@ async function start(): Promise<void> {
     wsHub?.broadcastBall(ball);
   };
 
+  const onOverCompleted = async (event: OverCompletedEvent) => {
+    if (!wsHub) {
+      return;
+    }
+    const leaderboard = await getLeaderboard(pool, event.matchId);
+    wsHub.broadcastLeaderboard(event.matchId, leaderboard);
+  };
+
   const app = createApp({
     pool,
     corsOrigin: config.corsOrigin,
@@ -43,7 +53,8 @@ async function start(): Promise<void> {
       jwtExpiresIn: config.jwtExpiresIn,
       bcryptRounds: config.bcryptRounds
     },
-    onBallCommitted
+    onBallCommitted,
+    onOverCompleted
   });
 
   const server = http.createServer(app);
@@ -57,7 +68,8 @@ async function start(): Promise<void> {
     pool,
     matchId: "demo",
     intervalMs: config.simulatorIntervalMs,
-    onBallCommitted
+    onBallCommitted,
+    onOverCompleted
   });
 
   server.listen(config.port, () => {

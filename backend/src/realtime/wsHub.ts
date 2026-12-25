@@ -2,6 +2,7 @@ import type { IncomingMessage, Server as HttpServer } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 import type { DbPoolLike } from "../db/pool";
 import { type BallRecord, getBallsSince } from "../services/matchService";
+import type { LeaderboardEntry } from "../services/predictionService";
 
 export interface BallWsMessage extends BallRecord {
   type: "ball";
@@ -123,6 +124,14 @@ export class WsHub {
         this.cleanupSession(session);
       }
     }
+  }
+
+  public broadcastLeaderboard(matchId: string, leaderboard: LeaderboardEntry[]): void {
+    this.broadcastEvent(matchId, {
+      type: "leaderboard",
+      matchId,
+      leaderboard
+    });
   }
 
   public broadcastEvent(matchId: string, payload: GenericWsMessage): void {

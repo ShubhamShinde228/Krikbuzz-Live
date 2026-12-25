@@ -2,6 +2,7 @@ import type { DbPoolLike } from "../db/pool";
 import {
   type BallEventListener,
   type BallRecord,
+  type OverCompletedListener,
   commitNextBall
 } from "../services/matchService";
 
@@ -10,6 +11,7 @@ export interface BallSimulatorOptions {
   matchId?: string;
   intervalMs?: number;
   onBallCommitted?: BallEventListener;
+  onOverCompleted?: OverCompletedListener;
   rng?: () => number;
 }
 
@@ -22,6 +24,7 @@ export class BallSimulator {
   private readonly matchId: string;
   private readonly intervalMs: number;
   private readonly onBallCommitted?: BallEventListener;
+  private readonly onOverCompleted?: OverCompletedListener;
   private readonly rng?: () => number;
 
   private timer: NodeJS.Timeout | null = null;
@@ -32,6 +35,7 @@ export class BallSimulator {
     this.matchId = options.matchId ?? "demo";
     this.intervalMs = Math.max(250, options.intervalMs ?? 3000);
     this.onBallCommitted = options.onBallCommitted;
+    this.onOverCompleted = options.onOverCompleted;
     this.rng = options.rng;
   }
 
@@ -72,7 +76,8 @@ export class BallSimulator {
     try {
       return await commitNextBall(this.pool, this.matchId, {
         rng: this.rng,
-        onBallCommitted: this.onBallCommitted
+        onBallCommitted: this.onBallCommitted,
+        onOverCompleted: this.onOverCompleted
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown simulator error";

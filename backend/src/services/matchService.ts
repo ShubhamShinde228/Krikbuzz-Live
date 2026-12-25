@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import { type OverCompletedEvent, scoreCompletedOverInTx } from "./predictionService";
 import { type DbPoolLike, withTransaction } from "../db/pool";
 import { AppError } from "../middleware/errorHandler";
 import {
@@ -88,11 +89,13 @@ export interface GeneratedDelivery {
 }
 
 export type BallEventListener = (ball: BallRecord) => void;
+export type OverCompletedListener = (event: OverCompletedEvent) => void | Promise<void>;
 
 export interface CommitBallOptions {
   rng?: () => number;
   deliveryOverride?: GeneratedDelivery;
   onBallCommitted?: BallEventListener;
+  onOverCompleted?: OverCompletedListener;
 }
 
 const BATTERS_BY_TEAM: Record<string, string[]> = {
@@ -262,7 +265,7 @@ export async function commitNextBall(
     throw new AppError(400, "Invalid match ID", "INVALID_MATCH_ID");
   }
 
-  const committedBall = await withTransaction(pool, async (client) => {
+  const { committedBall, overCompleted } = await withTransaction(pool, async (client) => {
     if (normalizedMatchId === "demo") {
       await ensureDemoMatchExists(client);
     }
@@ -403,7 +406,28 @@ export async function commitNextBall(
       throw new AppError(500, "Failed to persist delivery", "BALL_PERSIST_FAILED");
     }
 
-    return mapBallRow(inserted);
+    const ballRecord = mapBallRow(inserted);
+
+    // Score predictions atomically within the same transaction when an over completes
+    // (6 legal deliveries) OR when an innings ends early (partial innings-ending over policy).
+    const completedRegularOver = delivery.legal && legalBallsAfter > 0 && legalBallsAfter % 6 === 0;
+    const endedInnings = wicketsAfter >= 10 || legalBallsAfter >= maxBalls;
+    let overCompletedEvent: OverCompletedEvent | null = null;
+
+    if (completedRegularOver || endedInnings) {
+      const scored = await scoreCompletedOverInTx(client, normalizedMatchId, innings, position.over);
+      overCompletedEvent = {
+        matchId: normalizedMatchId,
+        innings,
+        over: position.over,
+        actualRuns: scored.actualRuns,
+        actualBucket: scored.actualBucket,
+        scoredCount: scored.scoredCount,
+        partialInningsEnd: !completedRegularOver && endedInnings
+      };
+    }
+
+    return { committedBall: ballRecord, overCompleted: overCompletedEvent };
   });
 
   // Never broadcast before DB commit. Listener errors must not block or fail delivery persistence.
@@ -414,6 +438,22 @@ export async function commitNextBall(
       const message =
         listenerError instanceof Error ? listenerError.message : "Unknown listener error";
       console.error("[matchService] Post-commit listener failed:", message);
+    }
+  }
+
+  if (overCompleted && options.onOverCompleted) {
+    try {
+      const maybePromise = options.onOverCompleted(overCompleted);
+      if (maybePromise && typeof maybePromise.catch === "function") {
+        maybePromise.catch((err: unknown) => {
+          const message = err instanceof Error ? err.message : "Unknown over listener error";
+          console.error("[matchService] Async over-completed listener failed:", message);
+        });
+      }
+    } catch (listenerError) {
+      const message =
+        listenerError instanceof Error ? listenerError.message : "Unknown over listener error";
+      console.error("[matchService] Over-completed listener failed:", message);
     }
   }
 

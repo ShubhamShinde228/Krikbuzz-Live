@@ -7,20 +7,22 @@ import { createAuthRouter } from "./routes/auth";
 import { createHealthRouter } from "./routes/health";
 import { createMatchesRouter } from "./routes/matches";
 import type { AuthOptions } from "./services/authService";
-import type { BallEventListener } from "./services/matchService";
+import type { BallEventListener, OverCompletedListener } from "./services/matchService";
 
 export interface AppDependencies {
   pool: Pick<DbPoolLike, "query" | "connect">;
   corsOrigin?: string[];
   auth?: AuthOptions;
   onBallCommitted?: BallEventListener;
+  onOverCompleted?: OverCompletedListener;
 }
 
 export function createApp({
   pool,
   corsOrigin = ["http://localhost:5173"],
   auth,
-  onBallCommitted
+  onBallCommitted,
+  onOverCompleted
 }: AppDependencies): Express {
   const app = express();
 
@@ -43,7 +45,8 @@ export function createApp({
     "/api/matches",
     createMatchesRouter(pool, {
       jwtSecret: auth?.jwtSecret,
-      onBallCommitted
+      onBallCommitted,
+      onOverCompleted
     })
   );
 

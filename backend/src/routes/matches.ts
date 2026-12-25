@@ -5,14 +5,17 @@ import { AppError } from "../middleware/errorHandler";
 import {
   type BallEventListener,
   type MatchRow,
+  type OverCompletedListener,
   commitNextBall,
   getBallsSince
 } from "../services/matchService";
+import { getLeaderboard, submitPrediction } from "../services/predictionService";
 import { calculateRunRate, formatOvers } from "../services/scoring";
 
 export interface MatchesRouterOptions {
   jwtSecret?: string;
   onBallCommitted?: BallEventListener;
+  onOverCompleted?: OverCompletedListener;
 }
 
 function parseSinceQuery(raw: unknown): number {
@@ -110,9 +113,51 @@ export function createMatchesRouter(
           }
 
           const ball = await commitNextBall(pool, matchId, {
-            onBallCommitted: options.onBallCommitted
+            onBallCommitted: options.onBallCommitted,
+            onOverCompleted: options.onOverCompleted
           });
           res.status(201).json({ ball });
+        } catch (error) {
+          next(error);
+        }
+      }
+    );
+  }
+
+  router.get("/:id/leaderboard", async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const matchId = req.params.id?.trim() ?? "";
+      if (!matchId || matchId.length > 64) {
+        throw new AppError(400, "Invalid match ID", "INVALID_MATCH_ID");
+      }
+
+      const leaderboard = await getLeaderboard(pool, matchId);
+      res.status(200).json({ matchId, leaderboard });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  if (options.jwtSecret) {
+    router.post(
+      "/:id/predictions",
+      requireAuth(options.jwtSecret),
+      requireRole("fan"),
+      async (req: Request, res: Response, next: NextFunction) => {
+        try {
+          const matchId = req.params.id?.trim() ?? "";
+          const body = (req.body ?? {}) as Record<string, unknown>;
+          const userId = req.user!.id;
+
+          const prediction = await submitPrediction(pool, {
+            matchId,
+            userId,
+            innings: body.innings,
+            over: body.over,
+            bucket: body.bucket
+          });
+
+          res.status(201).json({ prediction });
         } catch (error) {
           next(error);
         }
