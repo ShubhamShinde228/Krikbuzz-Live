@@ -20,6 +20,10 @@ export interface AppConfig {
   adminName: string;
   simulatorEnabled: boolean;
   simulatorIntervalMs: number;
+  aiApiKey: string;
+  aiBaseUrl: string;
+  aiModel: string;
+  aiTimeoutMs: number;
 }
 
 function parsePositiveInt(raw: string | undefined, fallback: number, name: string): number {
@@ -84,6 +88,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     "SIMULATOR_INTERVAL_MS"
   );
 
+  const aiApiKey = (env.AI_API_KEY ?? "").trim();
+  const aiBaseUrl = (env.AI_BASE_URL ?? "https://openrouter.ai/api/v1").trim();
+  const aiModel = (env.AI_MODEL ?? "openai/gpt-4o-mini").trim();
+  const aiTimeoutMs = parsePositiveInt(env.AI_TIMEOUT_MS, 5000, "AI_TIMEOUT_MS");
+
   return {
     nodeEnv,
     port,
@@ -101,7 +110,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     adminPassword,
     adminName,
     simulatorEnabled,
-    simulatorIntervalMs
+    simulatorIntervalMs,
+    aiApiKey,
+    aiBaseUrl,
+    aiModel,
+    aiTimeoutMs
   };
 }
 

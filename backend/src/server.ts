@@ -5,8 +5,11 @@ import { initializeDatabase } from "./db/init";
 import { createPool } from "./db/pool";
 import { WsHub } from "./realtime/wsHub";
 import { bootstrapAdmin } from "./services/authService";
+import type { ChatMessage } from "./services/chatService";
+import { AiModerationService } from "./services/moderationService";
 import { getLeaderboard, reconcileUnscoredOvers } from "./services/predictionService";
 import type { OverCompletedEvent } from "./services/predictionService";
+import { SlidingWindowRateLimiter } from "./services/rateLimiter";
 import { BallSimulator } from "./simulator/ballSimulator";
 
 async function start(): Promise<void> {
@@ -30,6 +33,10 @@ async function start(): Promise<void> {
         `[startup] Admin bootstrap ${adminResult.created ? "created account" : "found existing account"}`
       );
     }
+    const reconciled = await reconcileUnscoredOvers(pool, "demo");
+    if (reconciled > 0) {
+      console.log(`[startup] Reconciled ${reconciled} unscored prediction(s) for 'demo'`);
+    }
   }
 
   let wsHub: WsHub | null = null;
@@ -45,6 +52,22 @@ async function start(): Promise<void> {
     wsHub.broadcastLeaderboard(event.matchId, leaderboard);
   };
 
+  const onChatCommitted = (message: ChatMessage) => {
+    wsHub?.broadcastChat(message.match_id, message);
+  };
+
+  const chatRateLimiter = new SlidingWindowRateLimiter({
+    maxRequests: 5,
+    windowMs: 10_000
+  });
+
+  const moderationService = new AiModerationService({
+    apiKey: config.aiApiKey,
+    baseUrl: config.aiBaseUrl,
+    model: config.aiModel,
+    timeoutMs: config.aiTimeoutMs
+  });
+
   const app = createApp({
     pool,
     corsOrigin: config.corsOrigin,
@@ -54,7 +77,12 @@ async function start(): Promise<void> {
       bcryptRounds: config.bcryptRounds
     },
     onBallCommitted,
-    onOverCompleted
+    onOverCompleted,
+    chat: {
+      rateLimiter: chatRateLimiter,
+      moderationService,
+      onChatCommitted
+    }
   });
 
   const server = http.createServer(app);

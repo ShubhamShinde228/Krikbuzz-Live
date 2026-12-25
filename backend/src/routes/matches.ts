@@ -3,6 +3,13 @@ import type { DbPoolLike } from "../db/pool";
 import { requireAuth, requireRole } from "../middleware/auth";
 import { AppError } from "../middleware/errorHandler";
 import {
+  DEFAULT_CHAT_HISTORY_LIMIT,
+  MAX_CHAT_HISTORY_LIMIT,
+  type SendChatDependencies,
+  getChatHistory,
+  sendChatMessage
+} from "../services/chatService";
+import {
   type BallEventListener,
   type MatchRow,
   type OverCompletedListener,
@@ -16,6 +23,7 @@ export interface MatchesRouterOptions {
   jwtSecret?: string;
   onBallCommitted?: BallEventListener;
   onOverCompleted?: OverCompletedListener;
+  chat?: SendChatDependencies;
 }
 
 function parseSinceQuery(raw: unknown): number {
@@ -28,6 +36,28 @@ function parseSinceQuery(raw: unknown): number {
   const value = Number(raw.trim());
   if (!Number.isSafeInteger(value) || value < 0) {
     throw new AppError(400, "Query parameter 'since' must be a non-negative integer", "INVALID_SINCE");
+  }
+  return value;
+}
+
+function parseChatLimitQuery(raw: unknown): number {
+  if (raw === undefined || raw === "") {
+    return DEFAULT_CHAT_HISTORY_LIMIT;
+  }
+  if (typeof raw !== "string" || !/^\d+$/.test(raw.trim())) {
+    throw new AppError(
+      400,
+      `Query parameter 'limit' must be an integer between 1 and ${MAX_CHAT_HISTORY_LIMIT}`,
+      "INVALID_LIMIT"
+    );
+  }
+  const value = Number(raw.trim());
+  if (!Number.isSafeInteger(value) || value < 1 || value > MAX_CHAT_HISTORY_LIMIT) {
+    throw new AppError(
+      400,
+      `Query parameter 'limit' must be an integer between 1 and ${MAX_CHAT_HISTORY_LIMIT}`,
+      "INVALID_LIMIT"
+    );
   }
   return value;
 }
@@ -100,6 +130,35 @@ export function createMatchesRouter(
     }
   });
 
+  router.get("/:id/leaderboard", async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const matchId = req.params.id?.trim() ?? "";
+      if (!matchId || matchId.length > 64) {
+        throw new AppError(400, "Invalid match ID", "INVALID_MATCH_ID");
+      }
+
+      const leaderboard = await getLeaderboard(pool, matchId);
+      res.status(200).json({ matchId, leaderboard });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/:id/chat", async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const matchId = req.params.id?.trim() ?? "";
+      if (!matchId || matchId.length > 64) {
+        throw new AppError(400, "Invalid match ID", "INVALID_MATCH_ID");
+      }
+
+      const limit = parseChatLimitQuery(req.query.limit);
+      const messages = await getChatHistory(pool, matchId, limit);
+      res.status(200).json({ matchId, messages });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   if (options.jwtSecret) {
     router.post(
       "/:id/simulate",
@@ -122,23 +181,7 @@ export function createMatchesRouter(
         }
       }
     );
-  }
 
-  router.get("/:id/leaderboard", async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const matchId = req.params.id?.trim() ?? "";
-      if (!matchId || matchId.length > 64) {
-        throw new AppError(400, "Invalid match ID", "INVALID_MATCH_ID");
-      }
-
-      const leaderboard = await getLeaderboard(pool, matchId);
-      res.status(200).json({ matchId, leaderboard });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  if (options.jwtSecret) {
     router.post(
       "/:id/predictions",
       requireAuth(options.jwtSecret),
@@ -163,6 +206,35 @@ export function createMatchesRouter(
         }
       }
     );
+
+    if (options.chat) {
+      const chatDeps = options.chat;
+      router.post(
+        "/:id/chat",
+        requireAuth(options.jwtSecret),
+        requireRole("fan"),
+        async (req: Request, res: Response, next: NextFunction) => {
+          try {
+            const matchId = req.params.id?.trim() ?? "";
+            const body = (req.body ?? {}) as Record<string, unknown>;
+            // Never accept user_id, name, or role from request body; always derive from verified JWT.
+            const message = await sendChatMessage(
+              pool,
+              {
+                matchId,
+                userId: req.user!.id,
+                userName: req.user!.name,
+                text: body.text
+              },
+              chatDeps
+            );
+            res.status(201).json({ message });
+          } catch (error) {
+            next(error);
+          }
+        }
+      );
+    }
   }
 
   return router;

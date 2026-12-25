@@ -4,13 +4,20 @@ export class AppError extends Error {
   public readonly statusCode: number;
   public readonly code: string;
   public readonly publicMessage: string;
+  public readonly retryAfterSeconds?: number;
 
-  constructor(statusCode: number, publicMessage: string, code = "APP_ERROR") {
+  constructor(
+    statusCode: number,
+    publicMessage: string,
+    code = "APP_ERROR",
+    retryAfterSeconds?: number
+  ) {
     super(publicMessage);
     this.name = "AppError";
     this.statusCode = statusCode;
     this.code = code;
     this.publicMessage = publicMessage;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -38,6 +45,9 @@ export const errorHandler: ErrorRequestHandler = (
   }
 
   if (err instanceof AppError) {
+    if (err.retryAfterSeconds !== undefined) {
+      res.setHeader("Retry-After", String(err.retryAfterSeconds));
+    }
     res.status(err.statusCode).json({
       error: err.publicMessage,
       code: err.code

@@ -2,6 +2,7 @@ import type { IncomingMessage, Server as HttpServer } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 import type { DbPoolLike } from "../db/pool";
 import { type BallRecord, getBallsSince } from "../services/matchService";
+import type { ChatMessage } from "../services/chatService";
 import type { LeaderboardEntry } from "../services/predictionService";
 
 export interface BallWsMessage extends BallRecord {
@@ -131,6 +132,20 @@ export class WsHub {
       type: "leaderboard",
       matchId,
       leaderboard
+    });
+  }
+
+  public broadcastChat(matchId: string, message: ChatMessage): void {
+    this.broadcastEvent(matchId, {
+      type: "chat",
+      matchId,
+      message: {
+        id: message.id,
+        user_id: message.user_id,
+        name: message.name,
+        text: message.text,
+        created_at: message.created_at
+      }
     });
   }
 

@@ -7,6 +7,7 @@ import { createAuthRouter } from "./routes/auth";
 import { createHealthRouter } from "./routes/health";
 import { createMatchesRouter } from "./routes/matches";
 import type { AuthOptions } from "./services/authService";
+import type { SendChatDependencies } from "./services/chatService";
 import type { BallEventListener, OverCompletedListener } from "./services/matchService";
 
 export interface AppDependencies {
@@ -15,6 +16,7 @@ export interface AppDependencies {
   auth?: AuthOptions;
   onBallCommitted?: BallEventListener;
   onOverCompleted?: OverCompletedListener;
+  chat?: SendChatDependencies;
 }
 
 export function createApp({
@@ -22,7 +24,8 @@ export function createApp({
   corsOrigin = ["http://localhost:5173"],
   auth,
   onBallCommitted,
-  onOverCompleted
+  onOverCompleted,
+  chat
 }: AppDependencies): Express {
   const app = express();
 
@@ -46,7 +49,8 @@ export function createApp({
     createMatchesRouter(pool, {
       jwtSecret: auth?.jwtSecret,
       onBallCommitted,
-      onOverCompleted
+      onOverCompleted,
+      chat
     })
   );
 
