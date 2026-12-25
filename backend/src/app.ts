@@ -7,17 +7,20 @@ import { createAuthRouter } from "./routes/auth";
 import { createHealthRouter } from "./routes/health";
 import { createMatchesRouter } from "./routes/matches";
 import type { AuthOptions } from "./services/authService";
+import type { BallEventListener } from "./services/matchService";
 
 export interface AppDependencies {
-  pool: Pick<DbPoolLike, "query">;
+  pool: Pick<DbPoolLike, "query" | "connect">;
   corsOrigin?: string[];
   auth?: AuthOptions;
+  onBallCommitted?: BallEventListener;
 }
 
 export function createApp({
   pool,
   corsOrigin = ["http://localhost:5173"],
-  auth
+  auth,
+  onBallCommitted
 }: AppDependencies): Express {
   const app = express();
 
@@ -36,7 +39,13 @@ export function createApp({
   if (auth) {
     app.use("/api/auth", createAuthRouter(pool, auth));
   }
-  app.use("/api/matches", createMatchesRouter(pool));
+  app.use(
+    "/api/matches",
+    createMatchesRouter(pool, {
+      jwtSecret: auth?.jwtSecret,
+      onBallCommitted
+    })
+  );
 
   app.use(notFoundHandler);
   app.use(errorHandler);

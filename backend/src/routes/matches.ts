@@ -1,28 +1,38 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import type { DbPoolLike } from "../db/pool";
+import { requireAuth, requireRole } from "../middleware/auth";
+import { AppError } from "../middleware/errorHandler";
+import {
+  type BallEventListener,
+  type MatchRow,
+  commitNextBall,
+  getBallsSince
+} from "../services/matchService";
+import { calculateRunRate, formatOvers } from "../services/scoring";
 
-export interface MatchRow {
-  id: string;
-  title: string;
-  team_a: string;
-  team_b: string;
-  format: string;
-  overs_limit: number;
-  venue: string;
-  status: string;
-  batting_team: string | null;
-  bowling_team: string | null;
-  current_innings: number;
-  runs: number;
-  wickets: number;
-  balls_bowled: number;
-  target: number | null;
-  result_summary: string | null;
-  created_at: string | Date;
-  updated_at: string | Date;
+export interface MatchesRouterOptions {
+  jwtSecret?: string;
+  onBallCommitted?: BallEventListener;
 }
 
-export function createMatchesRouter(pool: Pick<DbPoolLike, "query">): Router {
+function parseSinceQuery(raw: unknown): number {
+  if (raw === undefined || raw === "") {
+    return 0;
+  }
+  if (typeof raw !== "string" || !/^\d+$/.test(raw.trim())) {
+    throw new AppError(400, "Query parameter 'since' must be a non-negative integer", "INVALID_SINCE");
+  }
+  const value = Number(raw.trim());
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new AppError(400, "Query parameter 'since' must be a non-negative integer", "INVALID_SINCE");
+  }
+  return value;
+}
+
+export function createMatchesRouter(
+  pool: Pick<DbPoolLike, "query" | "connect">,
+  options: MatchesRouterOptions = {}
+): Router {
   const router = Router();
 
   router.get("/", async (_req: Request, res: Response, next: NextFunction) => {
@@ -43,6 +53,7 @@ export function createMatchesRouter(pool: Pick<DbPoolLike, "query">): Router {
           runs,
           wickets,
           balls_bowled,
+          last_seq,
           target,
           result_summary,
           created_at,
@@ -59,11 +70,55 @@ export function createMatchesRouter(pool: Pick<DbPoolLike, "query">): Router {
         LIMIT 100;
       `);
 
-      res.status(200).json({ matches: result.rows });
+      const matches = result.rows.map((row) => ({
+        ...row,
+        overs: formatOvers(row.balls_bowled),
+        run_rate: calculateRunRate(row.runs, row.balls_bowled)
+      }));
+
+      res.status(200).json({ matches });
     } catch (error) {
       next(error);
     }
   });
+
+  router.get("/:id/balls", async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const matchId = req.params.id?.trim() ?? "";
+      if (!matchId || matchId.length > 64) {
+        throw new AppError(400, "Invalid match ID", "INVALID_MATCH_ID");
+      }
+
+      const since = parseSinceQuery(req.query.since);
+      const balls = await getBallsSince(pool, matchId, since);
+      res.status(200).json({ matchId, since, balls });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  if (options.jwtSecret) {
+    router.post(
+      "/:id/simulate",
+      requireAuth(options.jwtSecret),
+      requireRole("admin"),
+      async (req: Request, res: Response, next: NextFunction) => {
+        try {
+          const matchId = req.params.id?.trim() ?? "";
+          if (!matchId || matchId.length > 64) {
+            throw new AppError(400, "Invalid match ID", "INVALID_MATCH_ID");
+          }
+
+          const ball = await commitNextBall(pool, matchId, {
+            onBallCommitted: options.onBallCommitted
+          });
+          res.status(201).json({ ball });
+        } catch (error) {
+          next(error);
+        }
+      }
+    );
+  }
 
   return router;
 }

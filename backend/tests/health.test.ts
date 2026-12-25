@@ -5,9 +5,10 @@ import { createApp } from "../src/app";
 import type { DbPoolLike } from "../src/db/pool";
 import { AppError, errorHandler } from "../src/middleware/errorHandler";
 
-function createMockPool(): Pick<DbPoolLike, "query"> {
+function createMockPool(): Pick<DbPoolLike, "query" | "connect"> {
   return {
-    query: vi.fn().mockResolvedValue({ rows: [], rowCount: 0 })
+    query: vi.fn().mockResolvedValue({ rows: [], rowCount: 0 }),
+    connect: vi.fn()
   };
 }
 

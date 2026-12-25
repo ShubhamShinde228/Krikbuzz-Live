@@ -18,6 +18,8 @@ export interface AppConfig {
   adminEmail: string;
   adminPassword: string;
   adminName: string;
+  simulatorEnabled: boolean;
+  simulatorIntervalMs: number;
 }
 
 function parsePositiveInt(raw: string | undefined, fallback: number, name: string): number {
@@ -75,6 +77,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const adminPassword = env.ADMIN_PASSWORD ?? "";
   const adminName = (env.ADMIN_NAME ?? "Admin").trim() || "Admin";
 
+  const simulatorEnabled = parseBoolean(env.SIMULATOR_ENABLED, true);
+  const simulatorIntervalMs = parsePositiveInt(
+    env.SIMULATOR_INTERVAL_MS,
+    3000,
+    "SIMULATOR_INTERVAL_MS"
+  );
+
   return {
     nodeEnv,
     port,
@@ -90,7 +99,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     bcryptRounds,
     adminEmail,
     adminPassword,
-    adminName
+    adminName,
+    simulatorEnabled,
+    simulatorIntervalMs
   };
 }
 

@@ -70,7 +70,7 @@ function createInMemoryUsersPool(initialUsers: StoredUser[] = []) {
     return { rows: [], rowCount: 0 };
   });
 
-  const pool: Pick<DbPoolLike, "query"> = { query };
+  const pool: Pick<DbPoolLike, "query" | "connect"> = { query, connect: vi.fn() };
   return { pool, users, query };
 }
 

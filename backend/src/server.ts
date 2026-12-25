@@ -3,6 +3,7 @@ import { loadConfig, requireJwtSecret } from "./config/env";
 import { initializeDatabase } from "./db/init";
 import { createPool } from "./db/pool";
 import { bootstrapAdmin } from "./services/authService";
+import { BallSimulator } from "./simulator/ballSimulator";
 
 async function start(): Promise<void> {
   const config = loadConfig();
@@ -27,6 +28,12 @@ async function start(): Promise<void> {
     }
   }
 
+  const simulator = new BallSimulator({
+    pool,
+    matchId: "demo",
+    intervalMs: config.simulatorIntervalMs
+  });
+
   const app = createApp({
     pool,
     corsOrigin: config.corsOrigin,
@@ -39,10 +46,17 @@ async function start(): Promise<void> {
 
   const server = app.listen(config.port, () => {
     console.log(`[startup] Krikbuzz Live API listening on port ${config.port} (${config.nodeEnv})`);
+    if (config.simulatorEnabled) {
+      simulator.start();
+      console.log(
+        `[startup] Demo match simulator running every ${config.simulatorIntervalMs}ms`
+      );
+    }
   });
 
   const shutdown = (signal: string) => {
-    console.log(`[shutdown] Received ${signal}, closing server and database pool...`);
+    console.log(`[shutdown] Received ${signal}, stopping simulator and closing server...`);
+    simulator.stop();
     server.close(async () => {
       try {
         await pool.end();
