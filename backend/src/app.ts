@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import cors from "cors";
 import express, { type Express } from "express";
 import helmet from "helmet";
@@ -19,6 +21,7 @@ export interface AppDependencies {
   onOverCompleted?: OverCompletedListener;
   chat?: SendChatDependencies;
   ask?: AskMatchDependencies;
+  staticClientDir?: string;
 }
 
 export function createApp({
@@ -28,7 +31,8 @@ export function createApp({
   onBallCommitted,
   onOverCompleted,
   chat,
-  ask
+  ask,
+  staticClientDir
 }: AppDependencies): Express {
   const app = express();
 
@@ -58,7 +62,19 @@ export function createApp({
     })
   );
 
-  app.use(notFoundHandler);
+  // Reserve /api/* for JSON 404 responses even when serving the SPA bundle.
+  app.use("/api", notFoundHandler);
+
+  if (staticClientDir && fs.existsSync(staticClientDir)) {
+    const resolvedDir = path.resolve(staticClientDir);
+    app.use(express.static(resolvedDir));
+    app.get("*", (_req, res) => {
+      res.sendFile(path.join(resolvedDir, "index.html"));
+    });
+  } else {
+    app.use(notFoundHandler);
+  }
+
   app.use(errorHandler);
 
   return app;

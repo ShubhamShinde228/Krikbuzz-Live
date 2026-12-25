@@ -1,27 +1,44 @@
 # Krikbuzz Live — Architecture
 
-## System Overview
-- **Backend (`backend/`):** Express + TypeScript API (`/api/*`), native `ws` server (`/ws`), transactional ball simulator, and database-backed async AI commentary worker.
-- **Frontend (`client/`):** React + TypeScript + Vite mobile-first match centre communicating over REST and native WebSocket.
+## Production Architecture
+```text
+Browser (React SPA)
+   |
+   | HTTPS + WSS (single origin via Caddy)
+   v
+Express + Native ws Server (1 replica)
+   |-- /api/*        REST API (Auth, Matches, Predictions, Leaderboard, Chat, Ask)
+   |-- /ws           Native WebSocket hub (buffered replay + dedupe by seq)
+   |-- BallSimulator Single-instance 3s timer (inFlight lock)
+   |-- CommentaryWorker Outbox poller (FOR UPDATE SKIP LOCKED)
+   |-- Client static SPA bundle (client/dist)
+   |
+   +--> PostgreSQL (Aiven TLS, PG_POOL_MAX=5)
+   +--> OpenAI-compatible AI Provider (backend-only)
+```
 
-## Core Backend Guarantees
-1. **Store before broadcast:** Every ball commits to PostgreSQL with `SELECT ... FROM matches WHERE id = $1 FOR UPDATE` allocating a monotonically increasing `last_seq` before any WebSocket broadcast.
-2. **Gap-free WebSocket replay:** Sockets connecting to `/ws?matchId=<id>&since=<seq>` register in `replaying` mode before querying PostgreSQL. Live events arriving during replay are buffered, then flushed in ascending order and deduplicated by `seq`.
-3. **Race-free prediction locking:** `POST /api/matches/:id/predictions` acquires the same `matches` row lock (`FOR UPDATE`) and checks whether any delivery (legal or illegal) exists for the target over.
-4. **Fail-closed chat moderation:** `POST /api/matches/:id/chat` runs a sliding-window rate limiter (5 msgs / 10s -> `429`) before AI moderation. Provider timeouts or malformed responses fail closed with HTTP `503`.
-5. **Commentary outbox:** `commitNextBall()` inserts a `pending` row into `ball_commentaries` in the same transaction as the ball. `CommentaryWorker` claims rows with `FOR UPDATE SKIP LOCKED`, releases the DB connection before calling AI, retries with exponential backoff, and falls back deterministically.
-6. **SQL-grounded Ask the Match:** `askIntentService.ts` classifies into a strict allowlist; `askMatchService.ts` computes all stats with parameterized SQL and formats `{ answer }` directly from verified rows.
+## Database Schema (Migrations `001`–`006`)
+1. `users` (`id`, `name`, `email` unique case-insensitive, `password_hash`, `role IN ('fan','admin')`)
+2. `matches` (`id`, `title`, `team_a`, `team_b`, `overs_limit`, `status`, `current_innings`, `runs`, `wickets`, `balls_bowled`, `last_seq`, `target`)
+3. `balls` (`id`, `match_id`, `seq`, `innings`, `over_number`, `ball_number`, `batter`, `bowler`, `bat_runs`, `extras`, `extra_type`, `total_runs`, `is_wicket`, `wicket_type`, `legal`, `*_after`, `commentary`, `UNIQUE(match_id, seq)`)
+4. `predictions` (`id`, `match_id`, `user_id`, `innings`, `over_number`, `bucket`, `actual_runs`, `actual_bucket`, `points`, `scored_at`, `UNIQUE(match_id, user_id, innings, over_number)`)
+5. `chat_messages` (`id`, `match_id`, `user_id NOT NULL`, `text`, `moderation_category`, `created_at`)
+6. `ball_commentaries` (`id`, `match_id`, `seq`, `commentary`, `status`, `source`, `attempts`, `available_at`, `locked_until`, `last_error_code`, `UNIQUE(match_id, seq)`)
 
-## Frontend Architecture (`client/src/`)
-- **`types/`** — Shared TypeScript interfaces matching exact backend response contracts.
-- **`services/`** — Typed `fetch` wrappers (`api.ts`, `authService.ts`, `matchService.ts`, `predictionService.ts`, `chatService.ts`, `aiService.ts`) using `VITE_API_BASE_URL` / `VITE_WS_BASE_URL` with automatic HTTPS->WSS / HTTP->WS derivation.
-- **`hooks/`** — `useAuth` (`sessionStorage` Bearer token, never passwords), `useMatch`, `useBallFeed` (deduped by `seq` with `lastSeqRef`), `useCommentary` (keyed by exact `seq`), and `useWebSocket` (exponential backoff reconnect preserving `lastSeqRef`).
-- **`components/` & `pages/`** — `MatchPage`, `LoginPage`, `SignupPage`, plus reusable domain cards (`Scoreboard`, `BallFeed`, `PredictionCard`, `LeaderboardCard`, `ChatPanel`, `AskMatchPanel`, `MatchHeader`).
-- **Responsive layout:** Desktop 2-column broadcast layout; mobile compact header + sticky `Score | Predict | Chat | AI` tab bar.
+## Key Engineering Guarantees
+- **Store before broadcast:** Balls commit with `SELECT ... FROM matches WHERE id = $1 FOR UPDATE` before WebSocket broadcast.
+- **Reconnect replay:** Sockets register in `replaying` mode before DB query; live events buffer during replay, flush deduplicated by `seq`, then transition to `live`.
+- **Prediction locking:** `submitPrediction()` acquires the same `matches` row lock (`FOR UPDATE`) and checks `EXISTS` on `balls` (so even a wide locks the over immediately).
+- **Moderation safety:** Sliding-window rate limit (5 msgs / 10s -> `429`) runs before AI moderation; moderation fails closed (`503`).
+- **Outbox commentary:** Pending row inserted in the same DB transaction as the ball; worker releases DB connection before external AI HTTP call; falls back deterministically if AI fails.
+- **SQL-grounded Ask the Match:** LLM only classifies allowlisted intent; backend executes parameterized SQL and inserts numbers into `{ answer }`.
 
-## WebSocket Client Flow
-1. Fetch match metadata (`GET /api/matches`).
-2. Fetch bounded recent history (`GET /api/matches/:id/balls?since=<last_seq - 30>`), leaderboard, chat history, and commentary.
-3. Initialize `lastSeqRef` from the latest received ball sequence.
-4. Open native WebSocket `/ws?matchId=demo&since=<lastSeqRef>`.
-5. On disconnect, show `Reconnecting...` status, retry with exponential backoff (`1s..15s`) sending the preserved `lastSeqRef`, and refresh commentary/chat/leaderboard after reconnect.
+## Scaling Trade-offs (Single Instance -> 100k Fans)
+| Component | Current Single Instance | Large Scale |
+|---|---|---|
+| Backend | 1 replica | Multiple stateless instances |
+| WebSocket fan-out | In-memory room map | Redis / Valkey pub/sub |
+| Replay history | PostgreSQL | PostgreSQL + read replicas / cache |
+| Simulator | Single timer | Elected leader / single worker |
+| Rate limiter | In-memory `SlidingWindowRateLimiter` | Redis implementation of `RateLimiter` |
+| AI commentary | In-process `CommentaryWorker` | Dedicated worker pool |

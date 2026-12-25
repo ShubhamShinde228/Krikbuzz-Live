@@ -5,7 +5,8 @@ import { getCommentariesSince } from "../src/services/commentaryService";
 import { CommentaryWorker } from "../src/services/commentaryWorker";
 import { commitNextBall } from "../src/services/matchService";
 
-const testDatabaseUrl = (process.env.TEST_DATABASE_URL ?? "").trim();
+import { getSafeTestDatabaseUrl } from "./helpers/pgSafety";
+const testDatabaseUrl = getSafeTestDatabaseUrl() ?? "";
 
 describe.skipIf(!testDatabaseUrl)("AI Commentary PostgreSQL integration", () => {
   const pool = new Pool({ connectionString: testDatabaseUrl, max: 5 });

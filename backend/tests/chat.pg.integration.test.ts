@@ -4,7 +4,8 @@ import { runMigrations } from "../src/db/migrate";
 import { getChatHistory, sendChatMessage } from "../src/services/chatService";
 import { SlidingWindowRateLimiter } from "../src/services/rateLimiter";
 
-const testDatabaseUrl = (process.env.TEST_DATABASE_URL ?? "").trim();
+import { getSafeTestDatabaseUrl } from "./helpers/pgSafety";
+const testDatabaseUrl = getSafeTestDatabaseUrl() ?? "";
 
 /**
  * Real PostgreSQL integration test for chat persistence and foreign keys.

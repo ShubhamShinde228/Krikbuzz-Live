@@ -4,7 +4,8 @@ import { runMigrations } from "../src/db/migrate";
 import { commitNextBall } from "../src/services/matchService";
 import { getLeaderboard, submitPrediction } from "../src/services/predictionService";
 
-const testDatabaseUrl = (process.env.TEST_DATABASE_URL ?? "").trim();
+import { getSafeTestDatabaseUrl } from "./helpers/pgSafety";
+const testDatabaseUrl = getSafeTestDatabaseUrl() ?? "";
 
 /**
  * Real PostgreSQL integration test.

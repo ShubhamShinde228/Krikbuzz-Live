@@ -1,4 +1,5 @@
 import http from "node:http";
+import path from "node:path";
 import { createApp } from "./app";
 import { loadConfig, requireJwtSecret } from "./config/env";
 import { initializeDatabase } from "./db/init";
@@ -109,7 +110,11 @@ async function start(): Promise<void> {
     ask: {
       aiProvider: aiProvider.isConfigured() ? aiProvider : undefined,
       rateLimiter: askRateLimiter
-    }
+    },
+    staticClientDir:
+      process.env.SERVE_CLIENT_DIST === "true"
+        ? path.resolve(__dirname, "../../client/dist")
+        : undefined
   });
 
   const server = http.createServer(app);

@@ -1,0 +1,24 @@
+services:
+  krikbuzz:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: krikbuzz-live
+    restart: unless-stopped
+    # Single replica strictly enforced for simulator & commentary worker uniqueness.
+    deploy:
+      replicas: 1
+    env_file:
+      - ./backend/.env
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      SERVE_CLIENT_DIST: "true"
+      DB_AUTO_INIT: "false"
+    ports:
+      - "127.0.0.1:4000:4000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
