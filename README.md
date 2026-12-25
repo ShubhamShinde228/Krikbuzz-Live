@@ -1,8 +1,8 @@
 # Krikbuzz Live
 
-A real-time cricket match centre built with **Node.js + Express + TypeScript**, **PostgreSQL (`pg`)**, **native WebSocket (`ws`)**, and **grounded AI services**.
+A mobile-first real-time cricket match centre built with **React + TypeScript + Vite**, **Node.js + Express + TypeScript**, **PostgreSQL (`pg`)**, **native WebSocket (`ws`)**, and **grounded AI services**.
 
-## Current Status (Phases 1–7 Complete)
+## Current Status (Phases 1–8 Complete)
 - **Phase 1:** Express + TypeScript backend, `pg` pool (`max: 5`), migrations, `"demo"` seed, `GET /api/health`, `GET /api/matches`
 - **Phase 2:** `bcrypt` + HS256 JWT auth, `fan`/`admin` RBAC, env-driven admin bootstrap
 - **Phase 3:** Transactional ball simulator (every 3s), monotonic `seq`, 1-based overs, innings transitions
@@ -10,19 +10,11 @@ A real-time cricket match centre built with **Node.js + Express + TypeScript**, 
 - **Phase 5:** Over predictions with `FOR UPDATE` locking, 10/3/0 scoring, partial-over policy, persistent leaderboard
 - **Phase 6:** Persistent fan chat, sliding-window rate limit (5 / 10s -> `429`), fail-closed AI moderation (`422` / `503`)
 - **Phase 7:** Persistent `ball_commentaries` outbox + async worker (with deterministic fallback), SQL-grounded `POST /api/matches/:id/ask`
+- **Phase 8:** Mobile-first React + TypeScript + Vite match centre (`client/`) with live scoreboard, ball-by-ball feed, AI commentary, predictions, leaderboard, fan chat, Ask the Match, auth screens, and optional admin simulate control
 
-## Environment Variables (`backend/.env.example`)
-- `DATABASE_URL` — PostgreSQL 13+ connection string
-- `JWT_SECRET` — Strong random secret (>=32 chars in production)
-- `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL`, `AI_TIMEOUT_MS` — OpenAI-compatible AI provider settings (backend only)
-- `COMMENTARY_WORKER_ENABLED`, `COMMENTARY_POLL_INTERVAL_MS`, `COMMENTARY_CONCURRENCY`, `COMMENTARY_MAX_ATTEMPTS` — Background commentary worker controls
-- `SIMULATOR_ENABLED`, `SIMULATOR_INTERVAL_MS` — Always-live demo match simulator controls
+## Local Development
 
-## AI Commentary & Ask the Match
-- **Commentary Outbox:** Every ball inserts a `pending` row in `ball_commentaries` inside the same PostgreSQL transaction. The worker claims rows with `FOR UPDATE SKIP LOCKED`, calls the AI provider outside any DB transaction, retries with exponential backoff, and falls back deterministically to fact-only commentary if AI fails or is unconfigured.
-- **Ask the Match (`POST /api/matches/:id/ask`):** Supported intents are `current_score`, `top_scorer`, `wickets`, `run_rate`, and `overs_completed`. Unknown/injection prompts return a safe refusal. All numerical values and player names come from parameterized SQL queries.
-
-## Local Setup & Verification
+### Backend (`backend/`)
 ```bash
 cd backend
 cp .env.example .env
@@ -32,11 +24,24 @@ npm run seed
 npm run dev
 ```
 
+### Frontend (`client/`)
 ```bash
-cd backend
-npm run typecheck
-npm run build
-npm test
-# Optional real PostgreSQL integration tests:
-# TEST_DATABASE_URL=postgresql://... npm test
+cd client
+cp .env.example .env
+npm install
+npm run dev
+```
+The Vite dev server proxies `/api` and `/ws` to `http://localhost:4000` / `ws://localhost:4000`.
+
+## Environment Variables
+- **Backend (`backend/.env.example`):** `DATABASE_URL`, `JWT_SECRET`, `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL`, `AI_TIMEOUT_MS`, `SIMULATOR_ENABLED`, `SIMULATOR_INTERVAL_MS`, `COMMENTARY_WORKER_ENABLED`, `COMMENTARY_POLL_INTERVAL_MS`, `COMMENTARY_CONCURRENCY`, `COMMENTARY_MAX_ATTEMPTS`.
+- **Frontend (`client/.env.example`):** `VITE_API_BASE_URL`, `VITE_WS_BASE_URL` (leave empty for same-origin deployment; never place secrets in `VITE_*` variables).
+
+## Build & Verification
+```bash
+# Backend
+cd backend && npm run typecheck && npm run build && npm test
+
+# Frontend
+cd client && npm run typecheck && npm test && npm run build
 ```
