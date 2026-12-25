@@ -4,7 +4,7 @@ import type { PoolClient } from "pg";
 import { describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../src/config/env";
 import { initializeDatabase } from "../src/db/init";
-import { DEFAULT_MIGRATIONS_DIR, runMigrations } from "../src/db/migrate";
+import { DEFAULT_MIGRATIONS_DIR, MIGRATION_ADVISORY_LOCK_ID, runMigrations } from "../src/db/migrate";
 import { buildPoolConfig, withTransaction } from "../src/db/pool";
 import { DEMO_MATCH_ID, seedDemoMatch } from "../src/db/seed";
 
@@ -148,15 +148,14 @@ describe("Database migrations and schema", () => {
     expect(sql).toMatch(/idx_ball_commentaries_claimable/i);
   });
 
-  it("applies unapplied migrations transactionally and records them in schema_migrations", async () => {
-    const { client, mocks, executed } = createFakeClient();
-    const pool = {
-      query: vi.fn(async (sql: string) => {
-        if (sql.includes("SELECT filename FROM schema_migrations")) {
-          return { rows: [], rowCount: 0 };
-        }
+  it("acquires advisory lock before creating/reading schema_migrations and applies migrations transactionally", async () => {
+    const { client, mocks, executed } = createFakeClient(async (sql) => {
+      if (sql.includes("SELECT filename FROM schema_migrations")) {
         return { rows: [], rowCount: 0 };
-      }),
+      }
+      return { rows: [], rowCount: 0 };
+    });
+    const pool = {
       connect: vi.fn().mockResolvedValue(client)
     };
 
@@ -169,41 +168,79 @@ describe("Database migrations and schema", () => {
       "005_chat_messages_align.sql",
       "006_ai_commentary.sql"
     ]);
-    expect(executed[0]?.sql).toBe("BEGIN");
-    expect(executed[2]?.values).toEqual(["001_initial_schema.sql"]);
-    expect(executed[3]?.sql).toBe("COMMIT");
-    expect(executed[6]?.values).toEqual(["002_align_users_auth.sql"]);
-    expect(executed[10]?.values).toEqual(["003_simulator_schema.sql"]);
-    expect(executed[14]?.values).toEqual(["004_predictions_scoring.sql"]);
-    expect(executed[18]?.values).toEqual(["005_chat_messages_align.sql"]);
-    expect(executed[22]?.values).toEqual(["006_ai_commentary.sql"]);
-    expect(mocks.release).toHaveBeenCalledTimes(6);
+
+    // Lock acquired BEFORE creating or reading schema_migrations
+    expect(executed[0]?.sql).toBe("SELECT pg_advisory_lock($1)");
+    expect(executed[0]?.values).toEqual([MIGRATION_ADVISORY_LOCK_ID]);
+    expect(executed[1]?.sql).toContain("CREATE TABLE IF NOT EXISTS schema_migrations");
+    expect(executed[2]?.sql).toContain("SELECT filename FROM schema_migrations");
+
+    // Per-migration transactions execute on the locked client
+    expect(executed[3]?.sql).toBe("BEGIN");
+    expect(executed[5]?.values).toEqual(["001_initial_schema.sql"]);
+    expect(executed[6]?.sql).toBe("COMMIT");
+    expect(executed[9]?.values).toEqual(["002_align_users_auth.sql"]);
+    expect(executed[13]?.values).toEqual(["003_simulator_schema.sql"]);
+    expect(executed[17]?.values).toEqual(["004_predictions_scoring.sql"]);
+    expect(executed[21]?.values).toEqual(["005_chat_messages_align.sql"]);
+    expect(executed[25]?.values).toEqual(["006_ai_commentary.sql"]);
+    expect(executed[26]?.sql).toBe("COMMIT");
+
+    // Lock released and client released exactly once in finally
+    expect(executed[27]?.sql).toBe("SELECT pg_advisory_unlock($1)");
+    expect(executed[27]?.values).toEqual([MIGRATION_ADVISORY_LOCK_ID]);
+    expect(mocks.release).toHaveBeenCalledOnce();
   });
 
-  it("skips migrations that were already applied", async () => {
+  it("re-reads applied migrations under lock and skips already applied ones", async () => {
+    const { client, mocks, executed } = createFakeClient(async (sql) => {
+      if (sql.includes("SELECT filename FROM schema_migrations")) {
+        return {
+          rows: [
+            { filename: "001_initial_schema.sql" },
+            { filename: "002_align_users_auth.sql" },
+            { filename: "003_simulator_schema.sql" },
+            { filename: "004_predictions_scoring.sql" },
+            { filename: "005_chat_messages_align.sql" },
+            { filename: "006_ai_commentary.sql" }
+          ],
+          rowCount: 6
+        };
+      }
+      return { rows: [], rowCount: 0 };
+    });
     const pool = {
-      query: vi.fn(async (sql: string) => {
-        if (sql.includes("SELECT filename FROM schema_migrations")) {
-          return {
-            rows: [
-              { filename: "001_initial_schema.sql" },
-              { filename: "002_align_users_auth.sql" },
-              { filename: "003_simulator_schema.sql" },
-              { filename: "004_predictions_scoring.sql" },
-              { filename: "005_chat_messages_align.sql" },
-              { filename: "006_ai_commentary.sql" }
-            ],
-            rowCount: 6
-          };
-        }
-        return { rows: [], rowCount: 0 };
-      }),
-      connect: vi.fn()
+      connect: vi.fn().mockResolvedValue(client)
     };
 
     const applied = await runMigrations(pool);
     expect(applied).toEqual([]);
-    expect(pool.connect).not.toHaveBeenCalled();
+    expect(executed[0]?.sql).toBe("SELECT pg_advisory_lock($1)");
+    expect(executed[1]?.sql).toContain("CREATE TABLE IF NOT EXISTS schema_migrations");
+    expect(executed[2]?.sql).toContain("SELECT filename FROM schema_migrations");
+    expect(executed[3]?.sql).toBe("SELECT pg_advisory_unlock($1)");
+    expect(mocks.release).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back failed migration, unlocks advisory lock, and always releases client", async () => {
+    const { client, mocks, executed } = createFakeClient(async (sql) => {
+      if (sql.includes("SELECT filename FROM schema_migrations")) {
+        return { rows: [], rowCount: 0 };
+      }
+      if (sql.includes("CREATE TABLE IF NOT EXISTS users")) {
+        throw new Error("simulated DDL failure");
+      }
+      return { rows: [], rowCount: 0 };
+    });
+    const pool = {
+      connect: vi.fn().mockResolvedValue(client)
+    };
+
+    await expect(runMigrations(pool)).rejects.toThrow("simulated DDL failure");
+    expect(executed.map((e) => e.sql)).toContain("ROLLBACK");
+    expect(executed[executed.length - 1]?.sql).toBe("SELECT pg_advisory_unlock($1)");
+    expect(executed[executed.length - 1]?.values).toEqual([MIGRATION_ADVISORY_LOCK_ID]);
+    expect(mocks.release).toHaveBeenCalledOnce();
   });
 });
 
