@@ -1,0 +1,179 @@
+import fs from "node:fs";
+import path from "node:path";
+import type { PoolClient } from "pg";
+import { describe, expect, it, vi } from "vitest";
+import { loadConfig } from "../src/config/env";
+import { initializeDatabase } from "../src/db/init";
+import { DEFAULT_MIGRATIONS_DIR, runMigrations } from "../src/db/migrate";
+import { buildPoolConfig, withTransaction } from "../src/db/pool";
+import { DEMO_MATCH_ID, seedDemoMatch } from "../src/db/seed";
+
+function createFakeClient(handler?: (sql: string, values?: unknown[]) => unknown) {
+  const executed: Array<{ sql: string; values?: unknown[] }> = [];
+  const client = {
+    query: vi.fn(async (sql: string, values?: unknown[]) => {
+      executed.push({ sql, values });
+      if (handler) {
+        return handler(sql, values);
+      }
+      return { rows: [], rowCount: 0 };
+    }),
+    release: vi.fn()
+  };
+
+  return { client: client as unknown as PoolClient, mocks: client, executed };
+}
+
+describe("Database pool and config", () => {
+  it("caps the connection pool to a small size", () => {
+    const config = loadConfig({
+      NODE_ENV: "test",
+      DATABASE_URL: "postgresql://user:pass@localhost:5432/testdb",
+      PG_POOL_MAX: "25",
+      PG_SSL: "false"
+    });
+
+    const poolConfig = buildPoolConfig(config);
+    expect(poolConfig.max).toBe(10);
+    expect(poolConfig.idleTimeoutMillis).toBe(30000);
+    expect(poolConfig.connectionTimeoutMillis).toBe(5000);
+    expect(poolConfig.ssl).toBe(false);
+  });
+
+  it("throws when DATABASE_URL is missing", () => {
+    const config = loadConfig({ NODE_ENV: "test", DATABASE_URL: "" });
+    expect(() => buildPoolConfig(config)).toThrow(/DATABASE_URL/);
+  });
+
+  it("commits on success and always releases client in withTransaction", async () => {
+    const { client, mocks, executed } = createFakeClient();
+    const pool = { connect: vi.fn().mockResolvedValue(client) };
+
+    const value = await withTransaction(pool, async (tx) => {
+      await tx.query("SELECT 1");
+      return 42;
+    });
+
+    expect(value).toBe(42);
+    expect(executed.map((e) => e.sql)).toEqual(["BEGIN", "SELECT 1", "COMMIT"]);
+    expect(mocks.release).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back on error and always releases client in withTransaction", async () => {
+    const { client, mocks, executed } = createFakeClient(async (sql) => {
+      if (sql === "INSERT FAIL") {
+        throw new Error("constraint violation");
+      }
+      return { rows: [], rowCount: 0 };
+    });
+    const pool = { connect: vi.fn().mockResolvedValue(client) };
+
+    await expect(
+      withTransaction(pool, async (tx) => {
+        await tx.query("INSERT FAIL");
+      })
+    ).rejects.toThrow("constraint violation");
+
+    expect(executed.map((e) => e.sql)).toEqual(["BEGIN", "INSERT FAIL", "ROLLBACK"]);
+    expect(mocks.release).toHaveBeenCalledOnce();
+  });
+});
+
+describe("Database migrations and schema", () => {
+  it("defines users, matches, balls, predictions, and chat_messages with FKs, constraints, and indexes", () => {
+    const migrationPath = path.join(DEFAULT_MIGRATIONS_DIR, "001_initial_schema.sql");
+    const sql = fs.readFileSync(migrationPath, "utf8");
+
+    for (const table of ["users", "matches", "balls", "predictions", "chat_messages"]) {
+      expect(sql).toMatch(new RegExp(`CREATE TABLE IF NOT EXISTS\\s+${table}\\b`, "i"));
+    }
+
+    expect(sql).toMatch(/REFERENCES\s+matches\(id\)\s+ON DELETE CASCADE/i);
+    expect(sql).toMatch(/REFERENCES\s+users\(id\)\s+ON DELETE CASCADE/i);
+    expect(sql).toMatch(/REFERENCES\s+users\(id\)\s+ON DELETE SET NULL/i);
+    expect(sql).toMatch(/CREATE UNIQUE INDEX IF NOT EXISTS uq_predictions_no_over/i);
+    expect(sql).toMatch(/CREATE INDEX IF NOT EXISTS idx_balls_match_sequence_desc/i);
+    expect(sql).toMatch(/CREATE INDEX IF NOT EXISTS idx_chat_messages_match_created_at/i);
+    expect(sql).toMatch(/CREATE INDEX IF NOT EXISTS idx_matches_status_created_at/i);
+  });
+
+  it("applies unapplied migrations transactionally and records them in schema_migrations", async () => {
+    const { client, mocks, executed } = createFakeClient();
+    const pool = {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes("SELECT filename FROM schema_migrations")) {
+          return { rows: [], rowCount: 0 };
+        }
+        return { rows: [], rowCount: 0 };
+      }),
+      connect: vi.fn().mockResolvedValue(client)
+    };
+
+    const applied = await runMigrations(pool);
+    expect(applied).toEqual(["001_initial_schema.sql"]);
+    expect(executed[0]?.sql).toBe("BEGIN");
+    expect(executed[1]?.sql).toContain("CREATE TABLE IF NOT EXISTS users");
+    expect(executed[2]?.sql).toContain("INSERT INTO schema_migrations");
+    expect(executed[2]?.values).toEqual(["001_initial_schema.sql"]);
+    expect(executed[3]?.sql).toBe("COMMIT");
+    expect(mocks.release).toHaveBeenCalledOnce();
+  });
+
+  it("skips migrations that were already applied", async () => {
+    const pool = {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes("SELECT filename FROM schema_migrations")) {
+          return { rows: [{ filename: "001_initial_schema.sql" }], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 0 };
+      }),
+      connect: vi.fn()
+    };
+
+    const applied = await runMigrations(pool);
+    expect(applied).toEqual([]);
+    expect(pool.connect).not.toHaveBeenCalled();
+  });
+});
+
+describe("Demo match seeding and initializeDatabase", () => {
+  it("seeds persistent demo match with ID 'demo' idempotently inside a transaction", async () => {
+    const { client, mocks, executed } = createFakeClient(async (sql) => {
+      if (sql.includes("INSERT INTO matches")) {
+        return { rows: [{ id: DEMO_MATCH_ID }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    });
+    const pool = { connect: vi.fn().mockResolvedValue(client) };
+
+    const result = await seedDemoMatch(pool);
+    expect(result.demoMatchInserted).toBe(true);
+    expect(executed[0]?.sql).toBe("BEGIN");
+    expect(executed[1]?.sql).toContain("ON CONFLICT (id) DO NOTHING");
+    expect(executed[1]?.values?.[0]).toBe("demo");
+    expect(executed[2]?.sql).toBe("COMMIT");
+    expect(mocks.release).toHaveBeenCalledOnce();
+  });
+
+  it("runs migrations and seeding together via initializeDatabase", async () => {
+    const { client } = createFakeClient(async (sql) => {
+      if (sql.includes("INSERT INTO matches")) {
+        return { rows: [], rowCount: 0 };
+      }
+      return { rows: [], rowCount: 0 };
+    });
+    const pool = {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes("SELECT filename FROM schema_migrations")) {
+          return { rows: [], rowCount: 0 };
+        }
+        return { rows: [], rowCount: 0 };
+      }),
+      connect: vi.fn().mockResolvedValue(client)
+    };
+
+    const init = await initializeDatabase(pool);
+    expect(init.appliedMigrations).toEqual(["001_initial_schema.sql"]);
+    expect(init.seed.demoMatchInserted).toBe(false);
+  });
+});

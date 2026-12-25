@@ -1,0 +1,45 @@
+import { createApp } from "./app";
+import { loadConfig } from "./config/env";
+import { initializeDatabase } from "./db/init";
+import { createPool } from "./db/pool";
+
+async function start(): Promise<void> {
+  const config = loadConfig();
+  const pool = createPool(config);
+
+  if (config.dbAutoInit) {
+    const result = await initializeDatabase(pool);
+    console.log(
+      `[startup] DB initialized (appliedMigrations=${result.appliedMigrations.length}, demoMatchInserted=${result.seed.demoMatchInserted})`
+    );
+  }
+
+  const app = createApp({ pool, corsOrigin: config.corsOrigin });
+  const server = app.listen(config.port, () => {
+    console.log(`[startup] Krikbuzz Live API listening on port ${config.port} (${config.nodeEnv})`);
+  });
+
+  const shutdown = (signal: string) => {
+    console.log(`[shutdown] Received ${signal}, closing server and database pool...`);
+    server.close(async () => {
+      try {
+        await pool.end();
+        console.log("[shutdown] Clean exit");
+        process.exit(0);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Unknown pool close error";
+        console.error(`[shutdown] Error closing pool: ${message}`);
+        process.exit(1);
+      }
+    });
+  };
+
+  process.on("SIGINT", () => shutdown("SIGINT"));
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+}
+
+start().catch((err: unknown) => {
+  const message = err instanceof Error ? err.message : "Unknown startup error";
+  console.error(`[startup] Fatal error: ${message}`);
+  process.exit(1);
+});
