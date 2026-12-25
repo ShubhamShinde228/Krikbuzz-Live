@@ -4,7 +4,7 @@
 
 ## Status (Phases 1–9 Complete; Cloud Deployment Pending User Credentials)
 - **Public URL:** _Not yet deployed (requires Aiven PostgreSQL + Oracle Cloud / Render account credentials)_
-- **GitHub Repository:** _Not yet pushed (local Git history has all phase commits)_
+- **GitHub Repository:** https://github.com/ShubhamShinde228/Krikbuzz-Live
 
 ## Technology Stack
 - **Frontend (`client/`):** React 19, TypeScript, Vite 6, custom dark broadcast CSS design system, Vitest + Testing Library
@@ -46,7 +46,7 @@ curl https://your-subdomain.duckdns.org/api/health
 2. Open inbound TCP ports `80` and `443` in both Oracle VCN security list and VM firewall.
 3. Install Docker Engine + Docker Compose plugin and Caddy.
 4. Point a DuckDNS hostname (keep token private) to the VM public IP and update `Caddyfile`.
-5. Create `backend/.env` from `backend/.env.production.example` with Aiven `DATABASE_URL` (`PG_SSL=true`, `PG_POOL_MAX=5`), strong `JWT_SECRET`, and `AI_API_KEY`.
+5. Copy `backend/.env.production.example` to `backend/.env` (`cp backend/.env.production.example backend/.env`) and fill in your Aiven `DATABASE_URL` (`PG_SSL=true`, `PG_POOL_MAX=5`), strong `JWT_SECRET` (`openssl rand -hex 32`), and `AI_API_KEY`.
 6. Run `npm run migrate && npm run seed` once against Aiven.
 7. Start exactly **one** replica via `docker compose up -d --build` (prevents duplicate simulator/commentary workers).
 8. Start Caddy (`sudo systemctl reload caddy`) to provision HTTPS and proxy `/ws` upgrades.
@@ -64,3 +64,7 @@ curl https://your-subdomain.duckdns.org/api/health
 ## Known Limitations
 - Live Aiven PostgreSQL integration tests, live LLM provider calls, and public HTTPS/WSS browser verification must be run after provisioning external credentials.
 - Single-instance in-memory rate limiter and WebSocket room registry (see `ARCHITECTURE.md` for horizontal scaling path).
+
+## GitHub Repository Metadata
+- **Suggested Description:** Real-time cricket match centre with Express, PostgreSQL, native WebSockets with reconnect replay, over predictions, moderated fan chat, async AI commentary, and SQL-grounded Ask the Match.
+- **Suggested Topics:** `typescript`, `react`, `vite`, `express`, `postgresql`, `websocket`, `realtime`, `cricket`, `ai`, `docker`, `full-stack`
