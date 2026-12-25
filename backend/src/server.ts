@@ -1,7 +1,9 @@
+import http from "node:http";
 import { createApp } from "./app";
 import { loadConfig, requireJwtSecret } from "./config/env";
 import { initializeDatabase } from "./db/init";
 import { createPool } from "./db/pool";
+import { WsHub } from "./realtime/wsHub";
 import { bootstrapAdmin } from "./services/authService";
 import { BallSimulator } from "./simulator/ballSimulator";
 
@@ -28,11 +30,10 @@ async function start(): Promise<void> {
     }
   }
 
-  const simulator = new BallSimulator({
-    pool,
-    matchId: "demo",
-    intervalMs: config.simulatorIntervalMs
-  });
+  let wsHub: WsHub | null = null;
+  const onBallCommitted = (ball: Parameters<WsHub["broadcastBall"]>[0]) => {
+    wsHub?.broadcastBall(ball);
+  };
 
   const app = createApp({
     pool,
@@ -41,11 +42,27 @@ async function start(): Promise<void> {
       jwtSecret,
       jwtExpiresIn: config.jwtExpiresIn,
       bcryptRounds: config.bcryptRounds
-    }
+    },
+    onBallCommitted
   });
 
-  const server = app.listen(config.port, () => {
+  const server = http.createServer(app);
+  wsHub = new WsHub({
+    server,
+    pool,
+    path: "/ws"
+  });
+
+  const simulator = new BallSimulator({
+    pool,
+    matchId: "demo",
+    intervalMs: config.simulatorIntervalMs,
+    onBallCommitted
+  });
+
+  server.listen(config.port, () => {
     console.log(`[startup] Krikbuzz Live API listening on port ${config.port} (${config.nodeEnv})`);
+    console.log("[startup] Native WebSocket endpoint ready at /ws?matchId=<id>&since=<seq>");
     if (config.simulatorEnabled) {
       simulator.start();
       console.log(
@@ -55,19 +72,21 @@ async function start(): Promise<void> {
   });
 
   const shutdown = (signal: string) => {
-    console.log(`[shutdown] Received ${signal}, stopping simulator and closing server...`);
+    console.log(`[shutdown] Received ${signal}, stopping simulator, WebSocket hub, and server...`);
     simulator.stop();
-    server.close(async () => {
+    void (async () => {
       try {
+        await wsHub?.close();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
         await pool.end();
         console.log("[shutdown] Clean exit");
         process.exit(0);
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Unknown pool close error";
-        console.error(`[shutdown] Error closing pool: ${message}`);
+        const message = err instanceof Error ? err.message : "Unknown shutdown error";
+        console.error(`[shutdown] Error during exit: ${message}`);
         process.exit(1);
       }
-    });
+    })();
   };
 
   process.on("SIGINT", () => shutdown("SIGINT"));
