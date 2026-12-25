@@ -1,4 +1,5 @@
 import { loadConfig } from "../config/env";
+import { bootstrapAdmin } from "../services/authService";
 import { type DbPoolLike, createPool, withTransaction } from "./pool";
 
 export const DEMO_MATCH_ID = "demo";
@@ -71,6 +72,22 @@ if (require.main === module) {
           ? `[seed] Inserted demo match '${DEMO_MATCH_ID}'`
           : `[seed] Demo match '${DEMO_MATCH_ID}' already exists`
       );
+
+      const adminResult = await bootstrapAdmin(pool, {
+        email: config.adminEmail,
+        password: config.adminPassword,
+        name: config.adminName,
+        bcryptRounds: config.bcryptRounds
+      });
+      if (adminResult.skipped) {
+        console.log("[seed] Admin bootstrap skipped (ADMIN_EMAIL/ADMIN_PASSWORD not set)");
+      } else {
+        console.log(
+          adminResult.created
+            ? "[seed] Bootstrapped admin account"
+            : "[seed] Admin account already exists"
+        );
+      }
     } finally {
       await pool.end();
     }

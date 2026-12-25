@@ -12,6 +12,12 @@ export interface AppConfig {
   pgConnectionTimeoutMs: number;
   pgSsl: boolean;
   dbAutoInit: boolean;
+  jwtSecret: string;
+  jwtExpiresIn: string;
+  bcryptRounds: number;
+  adminEmail: string;
+  adminPassword: string;
+  adminName: string;
 }
 
 function parsePositiveInt(raw: string | undefined, fallback: number, name: string): number {
@@ -61,6 +67,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const pgSsl = parseBoolean(env.PG_SSL, false);
   const dbAutoInit = parseBoolean(env.DB_AUTO_INIT, false);
 
+  const jwtSecret = (env.JWT_SECRET ?? "").trim();
+  const jwtExpiresIn = (env.JWT_EXPIRES_IN ?? "24h").trim() || "24h";
+  const bcryptRounds = parsePositiveInt(env.BCRYPT_ROUNDS, 10, "BCRYPT_ROUNDS");
+
+  const adminEmail = (env.ADMIN_EMAIL ?? "").trim().toLowerCase();
+  const adminPassword = env.ADMIN_PASSWORD ?? "";
+  const adminName = (env.ADMIN_NAME ?? "Admin").trim() || "Admin";
+
   return {
     nodeEnv,
     port,
@@ -70,7 +84,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     pgIdleTimeoutMs,
     pgConnectionTimeoutMs,
     pgSsl,
-    dbAutoInit
+    dbAutoInit,
+    jwtSecret,
+    jwtExpiresIn,
+    bcryptRounds,
+    adminEmail,
+    adminPassword,
+    adminName
   };
 }
 
@@ -79,4 +99,14 @@ export function requireDatabaseUrl(config: AppConfig): string {
     throw new Error("DATABASE_URL environment variable is required");
   }
   return config.databaseUrl;
+}
+
+export function requireJwtSecret(config: AppConfig): string {
+  if (!config.jwtSecret) {
+    throw new Error("JWT_SECRET environment variable is required");
+  }
+  if (config.nodeEnv === "production" && config.jwtSecret.length < 32) {
+    throw new Error("JWT_SECRET must be at least 32 characters in production");
+  }
+  return config.jwtSecret;
 }

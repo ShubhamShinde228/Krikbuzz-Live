@@ -97,6 +97,15 @@ describe("Database migrations and schema", () => {
     expect(sql).toMatch(/CREATE INDEX IF NOT EXISTS idx_matches_status_created_at/i);
   });
 
+  it("aligns users table in migration 002 for name, fan/admin roles, and case-insensitive email", () => {
+    const migrationPath = path.join(DEFAULT_MIGRATIONS_DIR, "002_align_users_auth.sql");
+    const sql = fs.readFileSync(migrationPath, "utf8");
+
+    expect(sql).toMatch(/RENAME COLUMN username TO name/i);
+    expect(sql).toMatch(/role IN \('fan', 'admin'\)/i);
+    expect(sql).toMatch(/CREATE UNIQUE INDEX IF NOT EXISTS uq_users_email_lower/i);
+  });
+
   it("applies unapplied migrations transactionally and records them in schema_migrations", async () => {
     const { client, mocks, executed } = createFakeClient();
     const pool = {
@@ -110,20 +119,29 @@ describe("Database migrations and schema", () => {
     };
 
     const applied = await runMigrations(pool);
-    expect(applied).toEqual(["001_initial_schema.sql"]);
+    expect(applied).toEqual(["001_initial_schema.sql", "002_align_users_auth.sql"]);
     expect(executed[0]?.sql).toBe("BEGIN");
     expect(executed[1]?.sql).toContain("CREATE TABLE IF NOT EXISTS users");
     expect(executed[2]?.sql).toContain("INSERT INTO schema_migrations");
     expect(executed[2]?.values).toEqual(["001_initial_schema.sql"]);
     expect(executed[3]?.sql).toBe("COMMIT");
-    expect(mocks.release).toHaveBeenCalledOnce();
+    expect(executed[4]?.sql).toBe("BEGIN");
+    expect(executed[6]?.values).toEqual(["002_align_users_auth.sql"]);
+    expect(executed[7]?.sql).toBe("COMMIT");
+    expect(mocks.release).toHaveBeenCalledTimes(2);
   });
 
   it("skips migrations that were already applied", async () => {
     const pool = {
       query: vi.fn(async (sql: string) => {
         if (sql.includes("SELECT filename FROM schema_migrations")) {
-          return { rows: [{ filename: "001_initial_schema.sql" }], rowCount: 1 };
+          return {
+            rows: [
+              { filename: "001_initial_schema.sql" },
+              { filename: "002_align_users_auth.sql" }
+            ],
+            rowCount: 2
+          };
         }
         return { rows: [], rowCount: 0 };
       }),
@@ -173,7 +191,7 @@ describe("Demo match seeding and initializeDatabase", () => {
     };
 
     const init = await initializeDatabase(pool);
-    expect(init.appliedMigrations).toEqual(["001_initial_schema.sql"]);
+    expect(init.appliedMigrations).toEqual(["001_initial_schema.sql", "002_align_users_auth.sql"]);
     expect(init.seed.demoMatchInserted).toBe(false);
   });
 });

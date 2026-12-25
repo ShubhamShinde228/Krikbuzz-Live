@@ -1,10 +1,12 @@
 import { createApp } from "./app";
-import { loadConfig } from "./config/env";
+import { loadConfig, requireJwtSecret } from "./config/env";
 import { initializeDatabase } from "./db/init";
 import { createPool } from "./db/pool";
+import { bootstrapAdmin } from "./services/authService";
 
 async function start(): Promise<void> {
   const config = loadConfig();
+  const jwtSecret = requireJwtSecret(config);
   const pool = createPool(config);
 
   if (config.dbAutoInit) {
@@ -12,9 +14,29 @@ async function start(): Promise<void> {
     console.log(
       `[startup] DB initialized (appliedMigrations=${result.appliedMigrations.length}, demoMatchInserted=${result.seed.demoMatchInserted})`
     );
+    const adminResult = await bootstrapAdmin(pool, {
+      email: config.adminEmail,
+      password: config.adminPassword,
+      name: config.adminName,
+      bcryptRounds: config.bcryptRounds
+    });
+    if (!adminResult.skipped) {
+      console.log(
+        `[startup] Admin bootstrap ${adminResult.created ? "created account" : "found existing account"}`
+      );
+    }
   }
 
-  const app = createApp({ pool, corsOrigin: config.corsOrigin });
+  const app = createApp({
+    pool,
+    corsOrigin: config.corsOrigin,
+    auth: {
+      jwtSecret,
+      jwtExpiresIn: config.jwtExpiresIn,
+      bcryptRounds: config.bcryptRounds
+    }
+  });
+
   const server = app.listen(config.port, () => {
     console.log(`[startup] Krikbuzz Live API listening on port ${config.port} (${config.nodeEnv})`);
   });
