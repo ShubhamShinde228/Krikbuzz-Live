@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import { enqueueCommentaryJobInTx } from "./commentaryService";
 import { type OverCompletedEvent, scoreCompletedOverInTx } from "./predictionService";
 import { type DbPoolLike, withTransaction } from "../db/pool";
 import { AppError } from "../middleware/errorHandler";
@@ -406,6 +407,7 @@ export async function commitNextBall(
       throw new AppError(500, "Failed to persist delivery", "BALL_PERSIST_FAILED");
     }
 
+    await enqueueCommentaryJobInTx(client, normalizedMatchId, nextSeq);
     const ballRecord = mapBallRow(inserted);
 
     // Score predictions atomically within the same transaction when an over completes

@@ -24,6 +24,10 @@ export interface AppConfig {
   aiBaseUrl: string;
   aiModel: string;
   aiTimeoutMs: number;
+  commentaryWorkerEnabled: boolean;
+  commentaryPollIntervalMs: number;
+  commentaryConcurrency: number;
+  commentaryMaxAttempts: number;
 }
 
 function parsePositiveInt(raw: string | undefined, fallback: number, name: string): number {
@@ -92,6 +96,22 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const aiBaseUrl = (env.AI_BASE_URL ?? "https://openrouter.ai/api/v1").trim();
   const aiModel = (env.AI_MODEL ?? "openai/gpt-4o-mini").trim();
   const aiTimeoutMs = parsePositiveInt(env.AI_TIMEOUT_MS, 5000, "AI_TIMEOUT_MS");
+  const commentaryWorkerEnabled = parseBoolean(env.COMMENTARY_WORKER_ENABLED, true);
+  const commentaryPollIntervalMs = parsePositiveInt(
+    env.COMMENTARY_POLL_INTERVAL_MS,
+    1000,
+    "COMMENTARY_POLL_INTERVAL_MS"
+  );
+  const commentaryConcurrency = parsePositiveInt(
+    env.COMMENTARY_CONCURRENCY,
+    2,
+    "COMMENTARY_CONCURRENCY"
+  );
+  const commentaryMaxAttempts = parsePositiveInt(
+    env.COMMENTARY_MAX_ATTEMPTS,
+    3,
+    "COMMENTARY_MAX_ATTEMPTS"
+  );
 
   return {
     nodeEnv,
@@ -114,7 +134,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     aiApiKey,
     aiBaseUrl,
     aiModel,
-    aiTimeoutMs
+    aiTimeoutMs,
+    commentaryWorkerEnabled,
+    commentaryPollIntervalMs,
+    commentaryConcurrency,
+    commentaryMaxAttempts
   };
 }
 

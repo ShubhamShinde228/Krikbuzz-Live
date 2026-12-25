@@ -4,8 +4,11 @@ import { loadConfig, requireJwtSecret } from "./config/env";
 import { initializeDatabase } from "./db/init";
 import { createPool } from "./db/pool";
 import { WsHub } from "./realtime/wsHub";
+import { OpenAiCompatibleAiProvider } from "./services/aiProvider";
 import { bootstrapAdmin } from "./services/authService";
 import type { ChatMessage } from "./services/chatService";
+import { reconcileMissingCommentaryJobs } from "./services/commentaryService";
+import { CommentaryWorker } from "./services/commentaryWorker";
 import { AiModerationService } from "./services/moderationService";
 import { getLeaderboard, reconcileUnscoredOvers } from "./services/predictionService";
 import type { OverCompletedEvent } from "./services/predictionService";
@@ -33,15 +36,30 @@ async function start(): Promise<void> {
         `[startup] Admin bootstrap ${adminResult.created ? "created account" : "found existing account"}`
       );
     }
-    const reconciled = await reconcileUnscoredOvers(pool, "demo");
-    if (reconciled > 0) {
-      console.log(`[startup] Reconciled ${reconciled} unscored prediction(s) for 'demo'`);
+    const reconciledPredictions = await reconcileUnscoredOvers(pool, "demo");
+    if (reconciledPredictions > 0) {
+      console.log(`[startup] Reconciled ${reconciledPredictions} unscored prediction(s) for 'demo'`);
+    }
+    const reconciledCommentary = await reconcileMissingCommentaryJobs(pool);
+    if (reconciledCommentary > 0) {
+      console.log(`[startup] Reconciled ${reconciledCommentary} missing commentary job(s)`);
     }
   }
 
+  const aiProvider = new OpenAiCompatibleAiProvider({
+    apiKey: config.aiApiKey,
+    baseUrl: config.aiBaseUrl,
+    model: config.aiModel,
+    timeoutMs: config.aiTimeoutMs
+  });
+
   let wsHub: WsHub | null = null;
+  let commentaryWorker: CommentaryWorker | null = null;
+
   const onBallCommitted = (ball: Parameters<WsHub["broadcastBall"]>[0]) => {
     wsHub?.broadcastBall(ball);
+    // Trigger async commentary processing AFTER ball broadcast without ever blocking.
+    commentaryWorker?.kick();
   };
 
   const onOverCompleted = async (event: OverCompletedEvent) => {
@@ -58,6 +76,11 @@ async function start(): Promise<void> {
 
   const chatRateLimiter = new SlidingWindowRateLimiter({
     maxRequests: 5,
+    windowMs: 10_000
+  });
+
+  const askRateLimiter = new SlidingWindowRateLimiter({
+    maxRequests: 10,
     windowMs: 10_000
   });
 
@@ -82,6 +105,10 @@ async function start(): Promise<void> {
       rateLimiter: chatRateLimiter,
       moderationService,
       onChatCommitted
+    },
+    ask: {
+      aiProvider: aiProvider.isConfigured() ? aiProvider : undefined,
+      rateLimiter: askRateLimiter
     }
   });
 
@@ -90,6 +117,17 @@ async function start(): Promise<void> {
     server,
     pool,
     path: "/ws"
+  });
+
+  commentaryWorker = new CommentaryWorker({
+    pool,
+    aiProvider,
+    pollIntervalMs: config.commentaryPollIntervalMs,
+    concurrency: config.commentaryConcurrency,
+    maxAttempts: config.commentaryMaxAttempts,
+    onCommentaryReady: (record) => {
+      wsHub?.broadcastCommentary(record);
+    }
   });
 
   const simulator = new BallSimulator({
@@ -103,6 +141,10 @@ async function start(): Promise<void> {
   server.listen(config.port, () => {
     console.log(`[startup] Krikbuzz Live API listening on port ${config.port} (${config.nodeEnv})`);
     console.log("[startup] Native WebSocket endpoint ready at /ws?matchId=<id>&since=<seq>");
+    if (config.commentaryWorkerEnabled) {
+      commentaryWorker?.start();
+      console.log("[startup] Async AI commentary worker started");
+    }
     if (config.simulatorEnabled) {
       simulator.start();
       console.log(
@@ -112,10 +154,11 @@ async function start(): Promise<void> {
   });
 
   const shutdown = (signal: string) => {
-    console.log(`[shutdown] Received ${signal}, stopping simulator, WebSocket hub, and server...`);
+    console.log(`[shutdown] Received ${signal}, stopping simulator, worker, WebSocket hub, and server...`);
     simulator.stop();
     void (async () => {
       try {
+        await commentaryWorker?.stop();
         await wsHub?.close();
         await new Promise<void>((resolve) => server.close(() => resolve()));
         await pool.end();

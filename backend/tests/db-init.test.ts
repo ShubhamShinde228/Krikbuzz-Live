@@ -138,6 +138,16 @@ describe("Database migrations and schema", () => {
     expect(sql).toMatch(/idx_chat_messages_match_created_asc_id/i);
   });
 
+  it("defines ball_commentaries outbox table in migration 006 with FK, unique key, and indexes", () => {
+    const migrationPath = path.join(DEFAULT_MIGRATIONS_DIR, "006_ai_commentary.sql");
+    const sql = fs.readFileSync(migrationPath, "utf8");
+
+    expect(sql).toMatch(/CREATE TABLE IF NOT EXISTS ball_commentaries/i);
+    expect(sql).toMatch(/FOREIGN KEY \(match_id, seq\) REFERENCES balls\(match_id, seq\)/i);
+    expect(sql).toMatch(/UNIQUE \(match_id, seq\)/i);
+    expect(sql).toMatch(/idx_ball_commentaries_claimable/i);
+  });
+
   it("applies unapplied migrations transactionally and records them in schema_migrations", async () => {
     const { client, mocks, executed } = createFakeClient();
     const pool = {
@@ -156,7 +166,8 @@ describe("Database migrations and schema", () => {
       "002_align_users_auth.sql",
       "003_simulator_schema.sql",
       "004_predictions_scoring.sql",
-      "005_chat_messages_align.sql"
+      "005_chat_messages_align.sql",
+      "006_ai_commentary.sql"
     ]);
     expect(executed[0]?.sql).toBe("BEGIN");
     expect(executed[2]?.values).toEqual(["001_initial_schema.sql"]);
@@ -165,7 +176,8 @@ describe("Database migrations and schema", () => {
     expect(executed[10]?.values).toEqual(["003_simulator_schema.sql"]);
     expect(executed[14]?.values).toEqual(["004_predictions_scoring.sql"]);
     expect(executed[18]?.values).toEqual(["005_chat_messages_align.sql"]);
-    expect(mocks.release).toHaveBeenCalledTimes(5);
+    expect(executed[22]?.values).toEqual(["006_ai_commentary.sql"]);
+    expect(mocks.release).toHaveBeenCalledTimes(6);
   });
 
   it("skips migrations that were already applied", async () => {
@@ -178,9 +190,10 @@ describe("Database migrations and schema", () => {
               { filename: "002_align_users_auth.sql" },
               { filename: "003_simulator_schema.sql" },
               { filename: "004_predictions_scoring.sql" },
-              { filename: "005_chat_messages_align.sql" }
+              { filename: "005_chat_messages_align.sql" },
+              { filename: "006_ai_commentary.sql" }
             ],
-            rowCount: 5
+            rowCount: 6
           };
         }
         return { rows: [], rowCount: 0 };
@@ -236,7 +249,8 @@ describe("Demo match seeding and initializeDatabase", () => {
       "002_align_users_auth.sql",
       "003_simulator_schema.sql",
       "004_predictions_scoring.sql",
-      "005_chat_messages_align.sql"
+      "005_chat_messages_align.sql",
+      "006_ai_commentary.sql"
     ]);
     expect(init.seed.demoMatchInserted).toBe(false);
   });

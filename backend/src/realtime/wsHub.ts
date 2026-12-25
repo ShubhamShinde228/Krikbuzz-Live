@@ -3,6 +3,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import type { DbPoolLike } from "../db/pool";
 import { type BallRecord, getBallsSince } from "../services/matchService";
 import type { ChatMessage } from "../services/chatService";
+import type { CommentaryRecord } from "../services/commentaryService";
 import type { LeaderboardEntry } from "../services/predictionService";
 
 export interface BallWsMessage extends BallRecord {
@@ -65,6 +66,7 @@ export class WsHub {
   private readonly wss: WebSocketServer;
   private readonly pool: Pick<DbPoolLike, "query">;
   private readonly rooms = new Map<string, Set<ClientSession>>();
+  private readonly sentCommentaries = new Map<string, Set<number>>();
   private readonly heartbeatTimer: NodeJS.Timeout;
 
   constructor(options: WsHubOptions) {
@@ -146,6 +148,32 @@ export class WsHub {
         text: message.text,
         created_at: message.created_at
       }
+    });
+  }
+
+  public broadcastCommentary(record: CommentaryRecord): void {
+    let seenSeqs = this.sentCommentaries.get(record.matchId);
+    if (!seenSeqs) {
+      seenSeqs = new Set<number>();
+      this.sentCommentaries.set(record.matchId, seenSeqs);
+    }
+    if (seenSeqs.has(record.seq)) {
+      return;
+    }
+    seenSeqs.add(record.seq);
+    if (seenSeqs.size > 5000) {
+      const oldest = seenSeqs.values().next().value;
+      if (oldest !== undefined) {
+        seenSeqs.delete(oldest);
+      }
+    }
+
+    this.broadcastEvent(record.matchId, {
+      type: "commentary",
+      matchId: record.matchId,
+      seq: record.seq,
+      commentary: record.commentary,
+      source: record.source
     });
   }
 

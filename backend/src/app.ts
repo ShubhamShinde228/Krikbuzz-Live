@@ -6,6 +6,7 @@ import { errorHandler, notFoundHandler } from "./middleware/errorHandler";
 import { createAuthRouter } from "./routes/auth";
 import { createHealthRouter } from "./routes/health";
 import { createMatchesRouter } from "./routes/matches";
+import type { AskMatchDependencies } from "./services/askMatchService";
 import type { AuthOptions } from "./services/authService";
 import type { SendChatDependencies } from "./services/chatService";
 import type { BallEventListener, OverCompletedListener } from "./services/matchService";
@@ -17,6 +18,7 @@ export interface AppDependencies {
   onBallCommitted?: BallEventListener;
   onOverCompleted?: OverCompletedListener;
   chat?: SendChatDependencies;
+  ask?: AskMatchDependencies;
 }
 
 export function createApp({
@@ -25,7 +27,8 @@ export function createApp({
   auth,
   onBallCommitted,
   onOverCompleted,
-  chat
+  chat,
+  ask
 }: AppDependencies): Express {
   const app = express();
 
@@ -50,7 +53,8 @@ export function createApp({
       jwtSecret: auth?.jwtSecret,
       onBallCommitted,
       onOverCompleted,
-      chat
+      chat,
+      ask
     })
   );
 

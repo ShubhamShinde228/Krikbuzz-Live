@@ -1,3 +1,5 @@
+import { type AskMatchDependencies, answerMatchQuestion } from "../services/askMatchService";
+import { getCommentariesSince } from "../services/commentaryService";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import type { DbPoolLike } from "../db/pool";
 import { requireAuth, requireRole } from "../middleware/auth";
@@ -24,6 +26,7 @@ export interface MatchesRouterOptions {
   onBallCommitted?: BallEventListener;
   onOverCompleted?: OverCompletedListener;
   chat?: SendChatDependencies;
+  ask?: AskMatchDependencies;
 }
 
 function parseSinceQuery(raw: unknown): number {
@@ -144,6 +147,34 @@ export function createMatchesRouter(
     }
   });
 
+  router.get("/:id/commentary", async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const matchId = req.params.id?.trim() ?? "";
+      if (!matchId || matchId.length > 64) {
+        throw new AppError(400, "Invalid match ID", "INVALID_MATCH_ID");
+      }
+
+      const since = parseSinceQuery(req.query.since);
+      const commentaries = await getCommentariesSince(pool, matchId, since);
+      res.status(200).json({ matchId, since, commentaries });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/:id/ask", async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const matchId = req.params.id?.trim() ?? "";
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const rateLimitKey = req.user?.id ?? req.ip ?? "anonymous";
+
+      const result = await answerMatchQuestion(pool, matchId, body.question, rateLimitKey, options.ask);
+      res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.get("/:id/chat", async (req: Request, res: Response, next: NextFunction) => {
     try {
       const matchId = req.params.id?.trim() ?? "";
@@ -239,3 +270,4 @@ export function createMatchesRouter(
 
   return router;
 }
+
