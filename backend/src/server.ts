@@ -143,21 +143,22 @@ async function start(): Promise<void> {
     onOverCompleted
   });
 
-  server.listen(config.port, () => {
-    console.log(`[startup] Krikbuzz Live API listening on port ${config.port} (${config.nodeEnv})`);
-    console.log("[startup] Native WebSocket endpoint ready at /ws?matchId=<id>&since=<seq>");
-    if (config.commentaryWorkerEnabled) {
-      commentaryWorker?.start();
-      console.log("[startup] Async AI commentary worker started");
-    }
-    if (config.simulatorEnabled) {
-      simulator.start();
-      console.log(
-        `[startup] Demo match simulator running every ${config.simulatorIntervalMs}ms`
-      );
-    }
-  });
+ server.listen(config.port, "0.0.0.0", () => {
+  console.log(`[startup] Krikbuzz Live API listening on port ${config.port} (${config.nodeEnv})`);
+  console.log("[startup] Native WebSocket endpoint ready at /ws?matchId=<id>&since=<seq>");
 
+  if (config.commentaryWorkerEnabled) {
+    commentaryWorker?.start();
+    console.log("[startup] Async AI commentary worker started");
+  }
+
+  if (config.simulatorEnabled) {
+    simulator.start();
+    console.log(
+      `[startup] Demo match simulator running every ${config.simulatorIntervalMs}ms`
+    );
+  }
+});
   const shutdown = (signal: string) => {
     console.log(`[shutdown] Received ${signal}, stopping simulator, worker, WebSocket hub, and server...`);
     simulator.stop();
