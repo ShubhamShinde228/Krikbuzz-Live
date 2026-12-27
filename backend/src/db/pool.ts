@@ -3,24 +3,31 @@ import { type AppConfig, requireDatabaseUrl } from "../config/env";
 
 export type DbPoolLike = Pick<Pool, "query" | "connect" | "end">;
 
-function stripSslModeParam(connectionString: string): string {
+function stripSslModeParam(connectionString: string): { cleaned: string; stripped: boolean } {
   try {
     const parsed = new URL(connectionString);
+    const hadSslMode = parsed.searchParams.has("sslmode");
     parsed.searchParams.delete("sslmode");
-    return parsed.toString();
+    return { cleaned: parsed.toString(), stripped: hadSslMode };
   } catch {
-    return connectionString;
+    return { cleaned: connectionString, stripped: false };
   }
 }
 
 export function buildPoolConfig(config: AppConfig): PoolConfig {
   const rawConnectionString = requireDatabaseUrl(config);
+  const hasCa = config.pgCaCert.includes("BEGIN CERTIFICATE");
   // pg-connection-string overrides the Pool `ssl` object (dropping `ca`) when `?sslmode=...`
   // is present in the URL. Removing `sslmode` when PG_CA_CERT is supplied ensures `ca` is used
   // while keeping strict TLS verification (rejectUnauthorized: true).
-  const connectionString = config.pgCaCert
+  const { cleaned: connectionString, stripped } = hasCa
     ? stripSslModeParam(rawConnectionString)
-    : rawConnectionString;
+    : { cleaned: rawConnectionString, stripped: false };
+
+  const useSsl = config.pgSsl || hasCa;
+  console.log(
+    `[db] Pool config: max=${Math.min(config.pgPoolMax, 10)}, ssl=${useSsl}, ca=${hasCa ? "loaded" : "missing"}, sslmodeStripped=${stripped}`
+  );
 
   return {
     connectionString,
@@ -28,8 +35,8 @@ export function buildPoolConfig(config: AppConfig): PoolConfig {
     max: Math.min(config.pgPoolMax, 10),
     idleTimeoutMillis: config.pgIdleTimeoutMs,
     connectionTimeoutMillis: config.pgConnectionTimeoutMs,
-    ssl: config.pgSsl
-      ? config.pgCaCert
+    ssl: useSsl
+      ? hasCa
         ? { rejectUnauthorized: true, ca: config.pgCaCert }
         : { rejectUnauthorized: true }
       : false
