@@ -3,8 +3,25 @@ import { type AppConfig, requireDatabaseUrl } from "../config/env";
 
 export type DbPoolLike = Pick<Pool, "query" | "connect" | "end">;
 
+function stripSslModeParam(connectionString: string): string {
+  try {
+    const parsed = new URL(connectionString);
+    parsed.searchParams.delete("sslmode");
+    return parsed.toString();
+  } catch {
+    return connectionString;
+  }
+}
+
 export function buildPoolConfig(config: AppConfig): PoolConfig {
-  const connectionString = requireDatabaseUrl(config);
+  const rawConnectionString = requireDatabaseUrl(config);
+  // pg-connection-string overrides the Pool `ssl` object (dropping `ca`) when `?sslmode=...`
+  // is present in the URL. Removing `sslmode` when PG_CA_CERT is supplied ensures `ca` is used
+  // while keeping strict TLS verification (rejectUnauthorized: true).
+  const connectionString = config.pgCaCert
+    ? stripSslModeParam(rawConnectionString)
+    : rawConnectionString;
+
   return {
     connectionString,
     // Intentionally small pool size for predictable resource usage and starter-tier DB limits.
