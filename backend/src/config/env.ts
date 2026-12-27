@@ -11,6 +11,7 @@ export interface AppConfig {
   pgIdleTimeoutMs: number;
   pgConnectionTimeoutMs: number;
   pgSsl: boolean;
+  pgCaCert: string;
   dbAutoInit: boolean;
   jwtSecret: string;
   jwtExpiresIn: string;
@@ -51,6 +52,19 @@ function parseBoolean(raw: string | undefined, fallback: boolean): boolean {
   throw new Error(`Invalid boolean environment variable value: ${raw}`);
 }
 
+function parseCaCert(raw: string | undefined): string {
+  if (!raw || raw.trim() === "") {
+    return "";
+  }
+  const trimmed = raw.trim();
+  if (trimmed.includes("BEGIN CERTIFICATE")) {
+    return trimmed.replace(/\\n/g, "\n");
+  }
+  // Allow base64-encoded PEM so single-line env vars work reliably on Render.
+  const decoded = Buffer.from(trimmed, "base64").toString("utf8");
+  return decoded.includes("BEGIN CERTIFICATE") ? decoded : trimmed;
+}
+
 function parseNodeEnv(raw: string | undefined): "development" | "test" | "production" {
   if (!raw || raw === "development") return "development";
   if (raw === "test") return "test";
@@ -75,6 +89,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     "PG_CONNECTION_TIMEOUT_MS"
   );
   const pgSsl = parseBoolean(env.PG_SSL, false);
+  const pgCaCert = parseCaCert(env.PG_CA_CERT);
   const dbAutoInit = parseBoolean(env.DB_AUTO_INIT, false);
 
   const jwtSecret = (env.JWT_SECRET ?? "").trim();
@@ -122,6 +137,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     pgIdleTimeoutMs,
     pgConnectionTimeoutMs,
     pgSsl,
+    pgCaCert,
     dbAutoInit,
     jwtSecret,
     jwtExpiresIn,

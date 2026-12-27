@@ -11,7 +11,11 @@ export function buildPoolConfig(config: AppConfig): PoolConfig {
     max: Math.min(config.pgPoolMax, 10),
     idleTimeoutMillis: config.pgIdleTimeoutMs,
     connectionTimeoutMillis: config.pgConnectionTimeoutMs,
-    ssl: config.pgSsl ? { rejectUnauthorized: true } : false
+    ssl: config.pgSsl
+      ? config.pgCaCert
+        ? { rejectUnauthorized: true, ca: config.pgCaCert }
+        : { rejectUnauthorized: true }
+      : false
   };
 }
 
